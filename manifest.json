@@ -1,0 +1,19 @@
+{
+  "name": "Daily Why",
+  "short_name": "Daily Why",
+  "description": "Keep your health goals in front of you each day.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f7f5f0",
+  "theme_color": "#3d6b5e",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
