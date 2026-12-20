@@ -4,17 +4,18 @@
 
   const KEY = 'dailyWhy.v1';
 
-  const WORKOUTS = [
-    { name: 'Squats', detail: '2 x 10, slow and controlled' },
-    { name: 'Wall push-ups', detail: '2 x 10, hands on the wall' },
-    { name: 'Lunges', detail: '2 x 6 each leg' },
-    { name: 'Plank', detail: '3 x 20 seconds' },
-    { name: 'Marching in place', detail: '2 minutes, lift those knees' },
-    { name: 'Stair climbs', detail: '5 minutes of stairs or step-ups' },
-    { name: 'Glute bridges', detail: '2 x 12' },
-    { name: 'Standing calf raises', detail: '2 x 15' },
+  // Default exercises: name + seconds. The user edits these in Settings.
+  const DEFAULT_EXERCISES = [
+    { name: 'Squats', seconds: 60 },
+    { name: 'Wall push-ups', seconds: 60 },
+    { name: 'Lunges', seconds: 60 },
+    { name: 'Plank', seconds: 60 },
+    { name: 'Marching in place', seconds: 60 },
+    { name: 'Stair climbs', seconds: 60 },
+    { name: 'Glute bridges', seconds: 60 },
+    { name: 'Standing calf raises', seconds: 60 },
   ];
-  const TIMER_SECONDS = 10 * 60;
+  const MIN_EXERCISE_SECONDS = 5;
   const POINTS_WORKOUT = 10;
   const POINTS_MEAL = 5;
 
@@ -32,9 +33,28 @@
     days: {},
     weighins: [],
     reviews: {},
+    exercises: DEFAULT_EXERCISES.map((e) => ({ ...e })),
     rotation: 0,
     notified: {},
   });
+
+  // Keep only well-formed exercises; fall back to defaults if none are valid.
+  function cleanExercises(list) {
+    const ok = (Array.isArray(list) ? list : [])
+      .map((e) => ({ name: String(e.name || '').trim(), seconds: Math.round(Number(e.seconds)) }))
+      .filter((e) => e.name && Number.isFinite(e.seconds) && e.seconds >= MIN_EXERCISE_SECONDS);
+    return ok;
+  }
+  function exercises() {
+    return S.exercises.length ? S.exercises : DEFAULT_EXERCISES;
+  }
+  function currentExercise() {
+    const list = exercises();
+    return list[S.rotation % list.length];
+  }
+  function fmtClock(totalSeconds) {
+    return `${Math.floor(totalSeconds / 60)}:${pad(totalSeconds % 60)}`;
+  }
 
   // ---------- state ----------
 
@@ -56,6 +76,7 @@
           targets: { ...base.settings.targets, ...((raw.settings || {}).targets || {}) },
         },
         plan: { ...base.plan, ...(raw.plan || {}) },
+        exercises: cleanExercises(raw.exercises).length ? cleanExercises(raw.exercises) : base.exercises,
       };
     } catch (e) {
       console.error('Could not read saved data', e);
@@ -135,7 +156,7 @@
     if (rec.workout) return;
     rec.workout = true;
     rec.workoutAt = new Date().toISOString();
-    S.rotation = (S.rotation + 1) % WORKOUTS.length;
+    S.rotation = (S.rotation + 1) % exercises().length;
     save();
     stopTimer();
     render();
@@ -143,7 +164,8 @@
 
   function startTimer() {
     stopTimer();
-    timer = { end: Date.now() + TIMER_SECONDS * 1000, id: null };
+    const secs = currentExercise().seconds;
+    timer = { end: Date.now() + secs * 1000, id: null };
     timer.id = setInterval(tickTimer, 500);
     tickTimer();
     render();
@@ -156,7 +178,7 @@
     if (!timer) return;
     const left = Math.max(0, Math.ceil((timer.end - Date.now()) / 1000));
     const el = document.getElementById('timer');
-    if (el) el.textContent = `${Math.floor(left / 60)}:${pad(left % 60)}`;
+    if (el) el.textContent = fmtClock(left);
     if (left === 0) {
       logWorkout(); // logs and re-renders
     }
@@ -349,7 +371,8 @@
     const rec = dayRec(key);
     const t = S.settings.targets;
     const tot = rec.totals;
-    const move = WORKOUTS[S.rotation % WORKOUTS.length];
+    const move = currentExercise();
+    const list = exercises();
     const meals = S.plan.meals;
     const treat = S.plan.treats[0];
     const rp = rewardProgress();
@@ -361,11 +384,11 @@
       : '<p class="why-empty">Add your why in Settings. It will appear here every day.</p>';
 
     const timerBlock = timer
-      ? `<div class="timer" id="timer" aria-live="off">10:00</div>
+      ? `<div class="timer" id="timer" aria-live="off">${fmtClock(move.seconds)}</div>
          <button class="btn secondary wide" data-action="done-workout">Mark done now</button>`
-      : `<div class="row" style="border:0;padding-top:0"><div><strong>${esc(move.name)}</strong><div class="muted small">${esc(move.detail)}</div></div>
-           <button class="linkish" data-action="next-move">Another move</button></div>
-         <button class="btn wide" data-action="start-timer" ${rec.workout ? 'disabled' : ''}>${rec.workout ? 'Done for today' : 'Start 10-minute timer'}</button>
+      : `<div class="row" style="border:0;padding-top:0"><div><strong>${esc(move.name)}</strong><div class="muted small">${fmtClock(move.seconds)} · ${list.length} exercise${list.length === 1 ? '' : 's'} in your list</div></div>
+           <button class="linkish" data-action="next-move">Another exercise</button></div>
+         <button class="btn wide" data-action="start-timer" ${rec.workout ? 'disabled' : ''}>${rec.workout ? 'Done for today' : `Start ${move.seconds}-second timer`}</button>
          ${rec.workout ? '' : '<p class="muted small" style="margin:8px 0 0">Or <button class="linkish" style="padding:0;min-height:0" data-action="done-workout">mark it done now</button>.</p>'}`;
 
     const mealRows = meals
@@ -599,6 +622,26 @@
       </section>
 
       <section class="card">
+        <h2>Exercises</h2>
+        <p class="muted small">Today's timer uses the time set for the exercise shown. Seconds, minimum ${MIN_EXERCISE_SECONDS}.</p>
+        <form data-form="exercises">
+          <div id="exercise-rows">
+            ${exercises()
+              .map(
+                (e) => `<div class="inline-fields exercise-row" style="grid-template-columns:2fr 1fr auto;align-items:end;margin-bottom:8px">
+                  <label class="field" style="margin:0"><span>Name</span><input name="name" value="${esc(e.name)}" required></label>
+                  <label class="field" style="margin:0"><span>Seconds</span><input name="seconds" type="number" min="${MIN_EXERCISE_SECONDS}" step="1" value="${e.seconds}" required></label>
+                  <button type="button" class="linkish" data-action="remove-exercise" aria-label="Remove ${esc(e.name)}">Remove</button>
+                </div>`
+              )
+              .join('')}
+          </div>
+          <button type="button" class="btn secondary wide" data-action="add-exercise">Add exercise</button>
+          <button class="btn wide" type="submit" style="margin-top:8px">Save exercises</button>
+        </form>
+      </section>
+
+      <section class="card">
         <h2>Reward tiers</h2>
         <form data-form="tiers">
           <label class="field"><textarea name="tiers" rows="3">${esc(s.rewardTiers.map((x) => `${x.points} | ${x.label}`).join('\n'))}</textarea>
@@ -667,7 +710,7 @@
     if (a === 'start-timer') startTimer();
     else if (a === 'done-workout') logWorkout();
     else if (a === 'next-move') {
-      S.rotation = (S.rotation + 1) % WORKOUTS.length;
+      S.rotation = (S.rotation + 1) % exercises().length;
       save();
       render();
     } else if (a === 'toggle-meal') toggleMeal(Number(el.dataset.i));
@@ -675,7 +718,20 @@
     else if (a === 'copy-summary') copySummary();
     else if (a === 'request-notifications') requestNotifications();
     else if (a === 'export') exportJson();
-    else if (a === 'delete-weigh') {
+    else if (a === 'add-exercise') {
+      // Add a row in place so anything already typed in the form is kept.
+      const wrap = document.getElementById('exercise-rows');
+      const row = document.createElement('div');
+      row.className = 'inline-fields exercise-row';
+      row.style.cssText = 'grid-template-columns:2fr 1fr auto;align-items:end;margin-bottom:8px';
+      row.innerHTML = `<label class="field" style="margin:0"><span>Name</span><input name="name" required></label>
+        <label class="field" style="margin:0"><span>Seconds</span><input name="seconds" type="number" min="${MIN_EXERCISE_SECONDS}" step="1" value="60" required></label>
+        <button type="button" class="linkish" data-action="remove-exercise">Remove</button>`;
+      wrap.appendChild(row);
+      row.querySelector('input').focus();
+    } else if (a === 'remove-exercise') {
+      el.closest('.exercise-row').remove();
+    } else if (a === 'delete-weigh') {
       S.weighins = S.weighins.filter((w) => w.date !== el.dataset.date);
       save();
       render();
@@ -749,6 +805,18 @@
       const date = String(f.get('date'));
       if (!Number.isFinite(value) || !date) return;
       S.weighins = S.weighins.filter((w) => w.date !== date).concat({ date, value });
+    } else if (kind === 'exercises') {
+      const rows = [...form.querySelectorAll('.exercise-row')].map((r) => ({
+        name: r.querySelector('[name="name"]').value,
+        seconds: r.querySelector('[name="seconds"]').value,
+      }));
+      const list = cleanExercises(rows);
+      if (list.length === 0 || list.length !== rows.length) {
+        toast(`Each exercise needs a name and at least ${MIN_EXERCISE_SECONDS} seconds`);
+        return;
+      }
+      S.exercises = list;
+      S.rotation = 0;
     } else if (kind === 'tiers') {
       S.settings.rewardTiers = String(f.get('tiers'))
         .split('\n')
