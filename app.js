@@ -61,31 +61,169 @@
   let S = load();
   let timer = null; // { end: ms, id: intervalId }
 
-  function load() {
+  // Fill in any missing fields so older saved data still loads.
+  function normalize(raw) {
     const base = DEFAULTS();
+    if (!raw || typeof raw !== 'object') return base;
+    const cleaned = cleanExercises(raw.exercises);
+    return {
+      ...base,
+      ...raw,
+      settings: {
+        ...base.settings,
+        ...(raw.settings || {}),
+        reminders: { ...base.settings.reminders, ...((raw.settings || {}).reminders || {}) },
+        targets: { ...base.settings.targets, ...((raw.settings || {}).targets || {}) },
+      },
+      plan: { ...base.plan, ...(raw.plan || {}) },
+      exercises: cleaned.length ? cleaned : base.exercises,
+    };
+  }
+
+  function load() {
     try {
-      const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
-      if (!raw || typeof raw !== 'object') return base;
-      return {
-        ...base,
-        ...raw,
-        settings: {
-          ...base.settings,
-          ...(raw.settings || {}),
-          reminders: { ...base.settings.reminders, ...((raw.settings || {}).reminders || {}) },
-          targets: { ...base.settings.targets, ...((raw.settings || {}).targets || {}) },
-        },
-        plan: { ...base.plan, ...(raw.plan || {}) },
-        exercises: cleanExercises(raw.exercises).length ? cleanExercises(raw.exercises) : base.exercises,
-      };
+      return normalize(JSON.parse(localStorage.getItem(KEY) || 'null'));
     } catch (e) {
       console.error('Could not read saved data', e);
-      return base;
+      return DEFAULTS();
     }
   }
 
-  function save() {
+  // Account state: user is { uid, email } when signed in; profile holds role and disabled.
+  const account = { user: null, profile: null, adminUsers: null, adminError: '' };
+  let pushTimer = null;
+
+  function saveLocal() {
     localStorage.setItem(KEY, JSON.stringify(S));
+  }
+
+  // Every change is saved on this device at once, and uploaded a moment later when signed in.
+  function save() {
+    saveLocal();
+    schedulePush();
+  }
+
+  function schedulePush() {
+    if (!account.user || !window.dwSync || !window.dwSync.configured) return;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(pushNow, 800);
+  }
+
+  function pushNow() {
+    if (!account.user) return;
+    window.dwSync
+      .saveState(account.user.uid, S)
+      .catch((e) => {
+        console.error('sync failed', e);
+        toast('Sync failed. Saved on this device; will retry on your next change.');
+      });
+  }
+
+  // Runs when Firebase reports a sign-in or sign-out.
+  async function handleUser(info) {
+    if (!info) {
+      account.user = null;
+      account.profile = null;
+      account.adminUsers = null;
+      render();
+      return;
+    }
+    if (!info.profile) {
+      account.user = null;
+      toast('Could not load your account. Check your connection and try again.');
+      render();
+      return;
+    }
+    if (info.profile.disabled) {
+      toast('This account has been turned off by the admin.');
+      await window.dwSync.signOut();
+      return;
+    }
+    account.user = info.user;
+    account.profile = info.profile;
+    try {
+      const cloud = await window.dwSync.loadState(info.user.uid);
+      if (cloud) {
+        // Cloud is the source of truth for a signed-in account.
+        S = normalize(cloud);
+        saveLocal();
+        toast('Signed in. Your data is loaded.');
+      } else {
+        // First sign-in: upload this device's data so nothing is lost.
+        await window.dwSync.saveState(info.user.uid, S);
+        toast('Signed in. This device\u2019s data is now saved to your account.');
+      }
+    } catch (e) {
+      console.error('sync load failed', e);
+      toast('Signed in, but sync failed. Your data stays on this device for now.');
+    }
+    if (info.profile.role === 'admin') loadAdminUsers();
+    render();
+  }
+
+  async function loadAdminUsers() {
+    account.adminError = '';
+    try {
+      account.adminUsers = await window.dwSync.listUsers();
+    } catch (e) {
+      account.adminError = 'Could not load accounts.';
+      console.error(e);
+    }
+    render();
+  }
+
+  function attachSync() {
+    if (!window.dwSync) return;
+    if (!window.dwSync.configured) {
+      render(); // replaces the "Loading sign-in" text with the setup message
+      return;
+    }
+    window.dwSync.onUser(handleUser);
+  }
+
+  function accountCard() {
+    if (!window.dwSync) {
+      return '<section class="card"><h2>Account</h2><p class="muted small">Loading sign-in…</p></section>';
+    }
+    if (!window.dwSync.configured) {
+      return `<section class="card"><h2>Account</h2>
+        <p class="muted small">Sign-in is not set up yet. The app is using this device only.
+        Add your Firebase settings to firebase-config.js to enable it.</p></section>`;
+    }
+    if (!account.user) {
+      return `<section class="card"><h2>Account</h2>
+        <p class="muted small">Sign in with Google to keep your data safe across devices and share with friends.
+        Your health data is visible only to you. Admins can see account emails and status, not your data.</p>
+        <button class="btn wide" data-action="sign-in">Sign in with Google</button></section>`;
+    }
+    const isAdmin = account.profile && account.profile.role === 'admin';
+    let adminBlock = '';
+    if (isAdmin) {
+      const rows = (account.adminUsers || [])
+        .map(
+          (u) => `<div class="list-item" style="flex-wrap:wrap">
+            <span style="flex:1 1 180px"><strong>${esc(u.email || u.name || u.uid)}</strong><br>
+              <span class="muted small">${esc(u.role)}${u.disabled ? ' · turned off' : ''}</span></span>
+            ${
+              u.uid === account.user.uid
+                ? '<span class="muted small">(you)</span>'
+                : `<button class="linkish" data-action="toggle-admin" data-uid="${esc(u.uid)}" data-role="${u.role}">${u.role === 'admin' ? 'Remove admin' : 'Make admin'}</button>
+                   <button class="linkish" data-action="toggle-disabled" data-uid="${esc(u.uid)}" data-disabled="${u.disabled ? 1 : 0}">${u.disabled ? 'Turn on' : 'Turn off'}</button>`
+            }
+          </div>`
+        )
+        .join('');
+      adminBlock = `<h3 style="margin-top:14px">Accounts (admin)</h3>
+        <p class="muted small">Emails and status only. Health data is not visible here.</p>
+        ${account.adminError ? `<p class="small" style="color:var(--flag)">${esc(account.adminError)}</p>` : ''}
+        ${rows || '<p class="muted small">No accounts loaded.</p>'}
+        <button class="btn secondary wide" style="margin-top:8px" data-action="refresh-users">Refresh accounts</button>`;
+    }
+    return `<section class="card"><h2>Account</h2>
+      <p>Signed in as <strong>${esc(account.user.email)}</strong>${isAdmin ? ' <span class="chip">admin</span>' : ''}</p>
+      <p class="muted small">Changes sync to your account automatically.</p>
+      <button class="btn secondary wide" data-action="sign-out">Sign out</button>
+      ${adminBlock}</section>`;
   }
 
   // ---------- dates and helpers ----------
@@ -592,6 +730,7 @@
     const numField = (key, label, val, hint = '') =>
       `<label class="field"><span>${label}</span><input type="number" step="any" inputmode="decimal" value="${val}" data-setting="${key}">${hint ? `<small>${hint}</small>` : ''}</label>`;
     return `
+      ${accountCard()}
       <section class="card">
         <h2>Your why</h2>
         <label class="field"><textarea data-setting="why" rows="3" placeholder="Why this matters to me…">${esc(s.why)}</textarea></label>
@@ -718,6 +857,25 @@
     else if (a === 'copy-summary') copySummary();
     else if (a === 'request-notifications') requestNotifications();
     else if (a === 'export') exportJson();
+    else if (a === 'sign-in') {
+      window.dwSync.signIn().catch((e) => toast(`Sign-in did not finish: ${e.code || e.message}`));
+    } else if (a === 'sign-out') {
+      window.dwSync.signOut().then(() => toast('Signed out. Data stays on this device.'));
+    } else if (a === 'refresh-users') {
+      loadAdminUsers();
+    } else if (a === 'toggle-admin' || a === 'toggle-disabled') {
+      const uid = el.dataset.uid;
+      const patch = a === 'toggle-admin'
+        ? { role: el.dataset.role === 'admin' ? 'user' : 'admin' }
+        : { disabled: el.dataset.disabled !== '1' };
+      window.dwSync
+        .setUserFlags(uid, patch)
+        .then(() => {
+          toast('Account updated');
+          loadAdminUsers();
+        })
+        .catch((err) => toast(`Could not update account: ${err.message}`));
+    }
     else if (a === 'add-exercise') {
       // Add a row in place so anything already typed in the form is kept.
       const wrap = document.getElementById('exercise-rows');
@@ -835,6 +993,10 @@
   });
 
   window.addEventListener('hashchange', render);
+
+  // sync.js loads as a module after this script; attach when it is ready.
+  window.addEventListener('dwsync-ready', attachSync);
+  if (window.dwSync) attachSync();
 
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) checkReminders();

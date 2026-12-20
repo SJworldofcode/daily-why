@@ -94,3 +94,18 @@ notifications would need a push server, which this app does not have.
 
 Everything is stored in the browser's `localStorage` under the key `dailyWhy.v1`. Clearing
 site data on the phone erases it, so export a backup if you want to keep it.
+
+## Sign-in and sharing (Firebase)
+
+Sign-in is optional. Without it the app stores data on the device only.
+
+One-time setup in the Firebase console (free Spark plan):
+1. Create a project, then add a **Web app**. Copy its config into `firebase-config.js`.
+2. **Authentication > Sign-in method**: enable **Google**.
+3. **Authentication > Settings > Authorized domains**: add your Vercel domain (and `localhost` for testing).
+4. **Firestore Database**: create a database, then publish the rules in `firestore.rules`.
+5. Sign in once in the app. Then, in Firestore, open `users/<your uid>` and set `role` to `admin`.
+
+Data model: `data/{uid}` holds each person's app data and is readable only by that person.
+`users/{uid}` holds email, name, role, and disabled status, and is readable by admins.
+Admins can change role and disabled status but cannot read health data.
