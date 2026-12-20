@@ -1,5 +1,5 @@
 // Service worker: caches the app shell so the app works offline after first load.
-const CACHE = 'daily-why-v1';
+const CACHE = 'daily-why-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,8 @@ const ASSETS = [
   './app.js',
   './manifest.json',
   './icon.svg',
+  './icon-192.png',
+  './icon-512.png',
 ];
 
 self.addEventListener('install', (event) => {
