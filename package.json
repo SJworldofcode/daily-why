@@ -1,0 +1,9 @@
+{
+  "name": "daily-why",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Personal health habit PWA: reminders, minimum workouts, planned meals, daily totals.",
+  "scripts": {
+    "test": "node --test tests/"
+  }
+}

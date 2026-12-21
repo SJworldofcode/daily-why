@@ -1,0 +1,44 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function profileOf(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+    function isAdmin() {
+      return signedIn() && profileOf(request.auth.uid).role == 'admin';
+    }
+    function isActive() {
+      return signedIn() && profileOf(request.auth.uid).disabled != true;
+    }
+
+    // Profiles: owner and admins can read. A user may create only their own
+    // profile with role 'user'. Admins may change role/disabled on OTHER accounts.
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.role == 'user'
+        && request.resource.data.disabled == false
+        && request.resource.data.keys().hasOnly(['email', 'name', 'role', 'disabled', 'createdAt']);
+
+      allow update: if isAdmin()
+        && request.auth.uid != uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'disabled']);
+    }
+
+    // Health data: only the owner, and only while the account is not disabled.
+    // Admins have no read access here.
+    match /data/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid && isActive();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
