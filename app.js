@@ -15,13 +15,13 @@
     { name: 'Glute bridges', seconds: 60 },
     { name: 'Standing calf raises', seconds: 60 },
   ];
-  const MIN_EXERCISE_SECONDS = 5;
+  const MIN_EXERCISE_SECONDS = 30; // 0.5 minutes; exercises are edited in minutes
   const POINTS_WORKOUT = 10;
   const POINTS_MEAL = 5;
 
   const DEFAULTS = () => ({
     settings: {
-      why: '',
+      weightUnit: 'lb',
       reminders: { enabled: false, morning: '07:30', evening: '20:00' },
       targets: { energy: 1849, protein: 116, proteinMin: 100, netCarbs: 99, netCarbsMax: 100, fat: 110 },
       rewardTiers: [{ points: 100, label: 'A non-food treat (a movie, a new book, an outing)' }],
@@ -30,6 +30,7 @@
       meals: ['Breakfast', 'Lunch', 'Dinner'],
       treats: [{ name: 'Planned treat', portion: 'one portion' }],
     },
+    whys: [],
     days: {},
     weighins: [],
     reviews: {},
@@ -77,6 +78,12 @@
       },
       plan: { ...base.plan, ...(raw.plan || {}) },
       exercises: cleaned.length ? cleaned : base.exercises,
+      // Whys are a list now. Older saves had one free-text why in settings; keep it as the first item.
+      whys: Array.isArray(raw.whys)
+        ? raw.whys.map((w) => String(w).trim()).filter(Boolean)
+        : raw.settings && raw.settings.why && String(raw.settings.why).trim()
+          ? [String(raw.settings.why).trim()]
+          : [],
     };
   }
 
@@ -271,8 +278,13 @@
   const fmt = (n, unit = '') => (n === null || n === undefined ? '—' : `${Math.round(n * 10) / 10}${unit}`);
 
   function dayRec(key) {
-    return (S.days[key] ||= { workout: false, workoutAt: null, meals: {}, treat: false, totals: null });
+    return (S.days[key] ||= { why: null, workout: false, workoutAt: null, meals: {}, treat: false, totals: null });
   }
+  // Points-earning activities stay locked until today's why is chosen from the list.
+  function whyChosen(rec) {
+    return !!rec.why && S.whys.includes(rec.why);
+  }
+  const weightUnit = () => S.settings.weightUnit || 'lb';
   function mealsChecked(rec) {
     return Object.values(rec.meals).filter(Boolean).length;
   }
@@ -537,27 +549,36 @@
     const proteinLow = tot && tot.protein !== null && tot.protein < t.proteinMin;
     const carbsHigh = tot && tot.netCarbs !== null && tot.netCarbs > t.netCarbsMax;
 
-    const why = S.settings.why.trim()
-      ? `<p class="why">${esc(S.settings.why)}</p>`
-      : '<p class="why-empty">Add your why in Settings. It will appear here every day.</p>';
+    const chosen = whyChosen(rec);
+    const lock = chosen ? '' : 'disabled';
+    const whyOptions = S.whys
+      .map((w) => `<option value="${esc(w)}" ${rec.why === w ? 'selected' : ''}>${esc(w)}</option>`)
+      .join('');
+    const why = S.whys.length
+      ? `<label class="field" style="margin:0"><span>Today's why</span>
+           <select id="why-select"><option value="">Choose one…</option>${whyOptions}</select></label>
+         ${chosen
+           ? `<p class="why" style="margin-top:12px">${esc(rec.why)}</p>`
+           : '<p class="muted small" style="margin:10px 0 0">Choose your why to unlock today\u2019s workout, meals, and treat.</p>'}`
+      : '<p class="why-empty">Add your whys in Settings, then pick one here each day.</p>';
 
     const timerBlock = timer
       ? `<div class="timer" id="timer" aria-live="off">${fmtClock(move.seconds)}</div>
          <button class="btn secondary wide" data-action="done-workout">Mark done now</button>`
       : `<div class="row" style="border:0;padding-top:0"><div><strong>${esc(move.name)}</strong><div class="muted small">${fmtClock(move.seconds)} · ${list.length} exercise${list.length === 1 ? '' : 's'} in your list</div></div>
            <button class="linkish" data-action="next-move">Another exercise</button></div>
-         <button class="btn wide" data-action="start-timer" ${rec.workout ? 'disabled' : ''}>${rec.workout ? 'Done for today' : `Start ${move.seconds}-second timer`}</button>
-         ${rec.workout ? '' : '<p class="muted small" style="margin:8px 0 0">Or <button class="linkish" style="padding:0;min-height:0" data-action="done-workout">mark it done now</button>.</p>'}`;
+         <button class="btn wide" data-action="start-timer" ${rec.workout || !chosen ? 'disabled' : ''}>${rec.workout ? 'Done for today' : `Start ${fmtClock(move.seconds)} timer`}</button>
+         ${rec.workout ? '' : `<p class="muted small" style="margin:8px 0 0">Or <button class="linkish" style="padding:0;min-height:0" data-action="done-workout" ${lock}>mark it done now</button>.</p>`}`;
 
     const mealRows = meals
       .map(
-        (m, i) => `<button class="check ${rec.meals[i] ? 'on' : ''}" data-action="toggle-meal" data-i="${i}">
+        (m, i) => `<button class="check ${rec.meals[i] ? 'on' : ''}" data-action="toggle-meal" data-i="${i}" ${lock}>
           <span class="box">${rec.meals[i] ? '✓' : ''}</span><span class="label">${esc(m)}</span></button>`
       )
       .join('');
 
     const treatRow = treat
-      ? `<button class="check ${rec.treat ? 'on' : ''}" data-action="toggle-treat">
+      ? `<button class="check ${rec.treat ? 'on' : ''}" data-action="toggle-treat" ${lock}>
           <span class="box">${rec.treat ? '✓' : ''}</span>
           <span class="label">Treat: ${esc(treat.name)} <span class="muted small">(${esc(treat.portion)})</span></span></button>`
       : '';
@@ -602,7 +623,7 @@
       ${reviewLink}
       <section class="card">${why}</section>
       <section class="card"><h2>Minimum workout</h2>${timerBlock}</section>
-      <section class="card"><h2>Planned meals</h2>${mealRows || '<p class="muted">No meals in your plan yet. Add them on the Plan tab.</p>'}
+      <section class="card"><h2>Planned meals</h2>${mealRows || '<p class="muted">No meals in your plan yet. Add them in Settings.</p>'}${chosen ? '' : '<p class="muted small">Choose today\u2019s why above to tick these off.</p>'}
         ${treatRow ? `<div style="margin-top:8px;border-top:1px solid var(--line);padding-top:4px">${treatRow}</div>` : ''}
       </section>
       <section class="card"><h2>Daily totals</h2>${totalsBlock}</section>
@@ -613,7 +634,8 @@
       </section>`;
   }
 
-  function viewPlan() {
+  // Meals and treats, shown inside Settings.
+  function planSection() {
     return `
       <section class="card">
         <h2>Default daily meals</h2>
@@ -633,9 +655,10 @@
       </section>`;
   }
 
-  function viewRewards() {
+  // Points progress and reward tiers, shown inside Settings.
+  function rewardsSection() {
     const rp = rewardProgress();
-    const tiers = [...S.settings.rewardTiers].sort((a, b) => a.points - b.points);
+    const s = S.settings;
     const bar = rp
       ? `<div style="height:12px;background:var(--accent-soft);border-radius:999px;overflow:hidden;margin:10px 0">
            <div style="height:100%;width:${Math.min(100, (rp.into / rp.tier.points) * 100)}%;background:var(--accent)"></div></div>
@@ -650,8 +673,11 @@
       </section>
       <section class="card">
         <h2>Reward tiers</h2>
-        ${tiers.map((t) => `<div class="list-item"><span>${esc(t.label)}</span><span class="chip">${t.points} pts</span></div>`).join('') || '<p class="muted">None set.</p>'}
-        <p class="muted small" style="margin-top:10px">Rewards are never food. Edit tiers in Settings.</p>
+        <form data-form="tiers">
+          <label class="field"><textarea name="tiers" rows="3">${esc(s.rewardTiers.map((x) => `${x.points} | ${x.label}`).join('\n'))}</textarea>
+            <small>One per line as "points | reward". Rewards must not be food.</small></label>
+          <button class="btn wide" type="submit">Save reward tiers</button>
+        </form>
       </section>`;
   }
 
@@ -704,7 +730,7 @@
     const weighRows = [...S.weighins]
       .sort((a, b) => b.date.localeCompare(a.date))
       .map(
-        (w, idx) => `<div class="list-item"><span>${esc(w.date)}</span><span>${fmt(w.value)} ${esc(S.settings.weightUnit || 'kg')}
+        (w, idx) => `<div class="list-item"><span>${esc(w.date)}</span><span>${fmt(w.value)} ${esc(weightUnit())}
           <button class="linkish" data-action="delete-weigh" data-date="${esc(w.date)}">remove</button></span></div>`
       )
       .join('');
@@ -736,7 +762,7 @@
         ${weightChart()}
         <form data-form="weigh" class="inline-fields" style="margin-top:12px">
           <label class="field"><span>Date</span><input type="date" name="date" value="${end}" required></label>
-          <label class="field"><span>Weight (${esc(S.settings.weightUnit || 'kg')})</span><input type="number" step="0.1" name="value" inputmode="decimal" required></label>
+          <label class="field"><span>Weight (${esc(weightUnit())})</span><input type="number" step="0.1" name="value" inputmode="decimal" required></label>
           <button class="btn wide" style="grid-column:1/-1" type="submit">Add weigh-in</button>
         </form>
         <div style="margin-top:10px">${weighRows || '<p class="muted small">No weigh-ins yet.</p>'}</div>
@@ -753,9 +779,16 @@
       ${accountCard()}
       ${appearanceCard()}
       <section class="card">
-        <h2>Your why</h2>
-        <label class="field"><textarea data-setting="why" rows="3" placeholder="Why this matters to me…">${esc(s.why)}</textarea></label>
+        <h2>Your whys</h2>
+        <p class="muted small">Add as many as you like, one per line. Pick one each day on Today.</p>
+        <form data-form="whys">
+          <label class="field"><textarea name="whys" rows="5" placeholder="Why this matters to me…">${esc(S.whys.join('\n'))}</textarea></label>
+          <button class="btn wide" type="submit">Save whys</button>
+        </form>
       </section>
+
+      ${planSection()}
+      ${rewardsSection()}
 
       <section class="card">
         <h2>Reminders</h2>
@@ -783,14 +816,14 @@
 
       <section class="card">
         <h2>Exercises</h2>
-        <p class="muted small">Today's timer uses the time set for the exercise shown. Seconds, minimum ${MIN_EXERCISE_SECONDS}.</p>
+        <p class="muted small">Today's timer uses the time set for the exercise shown. Minutes, minimum ${MIN_EXERCISE_SECONDS / 60}.</p>
         <form data-form="exercises">
           <div id="exercise-rows">
             ${exercises()
               .map(
                 (e) => `<div class="inline-fields exercise-row" style="grid-template-columns:2fr 1fr auto;align-items:end;margin-bottom:8px">
                   <label class="field" style="margin:0"><span>Name</span><input name="name" value="${esc(e.name)}" required></label>
-                  <label class="field" style="margin:0"><span>Seconds</span><input name="seconds" type="number" min="${MIN_EXERCISE_SECONDS}" step="1" value="${e.seconds}" required></label>
+                  <label class="field" style="margin:0"><span>Minutes</span><input name="minutes" type="number" min="${MIN_EXERCISE_SECONDS / 60}" step="0.5" value="${+(e.seconds / 60).toFixed(2)}" required></label>
                   <button type="button" class="linkish" data-action="remove-exercise" aria-label="Remove ${esc(e.name)}">Remove</button>
                 </div>`
               )
@@ -798,15 +831,6 @@
           </div>
           <button type="button" class="btn secondary wide" data-action="add-exercise">Add exercise</button>
           <button class="btn wide" type="submit" style="margin-top:8px">Save exercises</button>
-        </form>
-      </section>
-
-      <section class="card">
-        <h2>Reward tiers</h2>
-        <form data-form="tiers">
-          <label class="field"><textarea name="tiers" rows="3">${esc(s.rewardTiers.map((x) => `${x.points} | ${x.label}`).join('\n'))}</textarea>
-            <small>One per line as "points | reward". Rewards must not be food.</small></label>
-          <button class="btn wide" type="submit">Save reward tiers</button>
         </form>
       </section>
 
@@ -827,10 +851,13 @@
 
   // ---------- routing and rendering ----------
 
-  const VIEWS = { today: viewToday, plan: viewPlan, rewards: viewRewards, review: viewReview, settings: viewSettings };
+  const VIEWS = { today: viewToday, review: viewReview, settings: viewSettings };
+  // Plan and Rewards now live in Settings; old links land there.
+  const MOVED_TO_SETTINGS = { plan: true, rewards: true };
 
   function currentView() {
     const h = location.hash.replace('#', '');
+    if (MOVED_TO_SETTINGS[h]) return 'settings';
     return VIEWS[h] ? h : 'today';
   }
 
@@ -867,6 +894,11 @@
     const el = e.target.closest('[data-action]');
     if (!el) return;
     const a = el.dataset.action;
+    const earning = ['start-timer', 'done-workout', 'toggle-meal', 'toggle-treat'];
+    if (earning.includes(a) && !whyChosen(dayRec(todayKey()))) {
+      toast('Choose today\u2019s why first');
+      return;
+    }
     if (a === 'start-timer') startTimer();
     else if (a === 'done-workout') logWorkout();
     else if (a === 'next-move') {
@@ -904,7 +936,7 @@
       row.className = 'inline-fields exercise-row';
       row.style.cssText = 'grid-template-columns:2fr 1fr auto;align-items:end;margin-bottom:8px';
       row.innerHTML = `<label class="field" style="margin:0"><span>Name</span><input name="name" required></label>
-        <label class="field" style="margin:0"><span>Seconds</span><input name="seconds" type="number" min="${MIN_EXERCISE_SECONDS}" step="1" value="60" required></label>
+        <label class="field" style="margin:0"><span>Minutes</span><input name="minutes" type="number" min="${MIN_EXERCISE_SECONDS / 60}" step="0.5" value="1" required></label>
         <button type="button" class="linkish" data-action="remove-exercise">Remove</button>`;
       wrap.appendChild(row);
       row.querySelector('input').focus();
@@ -919,6 +951,13 @@
 
   document.addEventListener('change', (e) => {
     const el = e.target;
+    if (el.id === 'why-select') {
+      const rec = dayRec(todayKey());
+      rec.why = el.value || null;
+      save();
+      render();
+      return;
+    }
     if (el.id === 'theme-select') {
       localStorage.setItem(THEME_KEY, el.value);
       applyTheme();
@@ -968,6 +1007,12 @@
         warnings: [],
         importedAt: new Date().toISOString(),
       };
+    } else if (kind === 'whys') {
+      const seen = new Set();
+      S.whys = String(f.get('whys'))
+        .split('\n')
+        .map((s) => s.trim())
+        .filter((s) => s && !seen.has(s) && seen.add(s));
     } else if (kind === 'plan-meals') {
       S.plan.meals = String(f.get('meals')).split('\n').map((s) => s.trim()).filter(Boolean);
     } else if (kind === 'plan-treats') {
@@ -993,11 +1038,11 @@
     } else if (kind === 'exercises') {
       const rows = [...form.querySelectorAll('.exercise-row')].map((r) => ({
         name: r.querySelector('[name="name"]').value,
-        seconds: r.querySelector('[name="seconds"]').value,
+        seconds: Math.round(Number(r.querySelector('[name="minutes"]').value) * 60),
       }));
       const list = cleanExercises(rows);
       if (list.length === 0 || list.length !== rows.length) {
-        toast(`Each exercise needs a name and at least ${MIN_EXERCISE_SECONDS} seconds`);
+        toast(`Each exercise needs a name and at least ${MIN_EXERCISE_SECONDS / 60} minute${MIN_EXERCISE_SECONDS === 60 ? '' : 's'}`);
         return;
       }
       S.exercises = list;

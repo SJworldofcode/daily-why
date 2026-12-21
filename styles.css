@@ -158,6 +158,7 @@ h3 { font-size: 1rem; font-weight: 600; }
   font-size: 18px;
 }
 .check.on .box { background: var(--accent); }
+.check:disabled { opacity: 0.5; cursor: default; }
 .check.on .label { color: var(--muted); text-decoration: line-through; }
 
 .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -259,7 +260,7 @@ details summary {
   right: 0;
   bottom: 0;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   background: var(--card);
   border-top: 1px solid var(--line);
   padding-bottom: env(safe-area-inset-bottom);
