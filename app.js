@@ -89,6 +89,26 @@
     }
   }
 
+  // Appearance is a per-device choice, so it is kept outside the synced data.
+  const THEME_KEY = 'dailyWhy.theme';
+  function getThemePref() {
+    const v = localStorage.getItem(THEME_KEY);
+    return v === 'light' || v === 'dark' ? v : 'system';
+  }
+  function applyTheme() {
+    document.documentElement.setAttribute('data-theme', getThemePref());
+  }
+  function appearanceCard() {
+    const pref = getThemePref();
+    const opt = (v, label) => `<option value="${v}" ${pref === v ? 'selected' : ''}>${label}</option>`;
+    return `<section class="card">
+      <h2>Appearance</h2>
+      <label class="field"><span>Theme</span>
+        <select id="theme-select">${opt('system', 'Match device')}${opt('light', 'Light')}${opt('dark', 'Dark')}</select>
+        <small>Saved on this device only.</small></label>
+    </section>`;
+  }
+
   // Account state: user is { uid, email } when signed in; profile holds role and disabled.
   const account = { user: null, profile: null, adminUsers: null, adminError: '' };
   let pushTimer = null;
@@ -731,6 +751,7 @@
       `<label class="field"><span>${label}</span><input type="number" step="any" inputmode="decimal" value="${val}" data-setting="${key}">${hint ? `<small>${hint}</small>` : ''}</label>`;
     return `
       ${accountCard()}
+      ${appearanceCard()}
       <section class="card">
         <h2>Your why</h2>
         <label class="field"><textarea data-setting="why" rows="3" placeholder="Why this matters to me…">${esc(s.why)}</textarea></label>
@@ -898,6 +919,12 @@
 
   document.addEventListener('change', (e) => {
     const el = e.target;
+    if (el.id === 'theme-select') {
+      localStorage.setItem(THEME_KEY, el.value);
+      applyTheme();
+      toast('Appearance updated');
+      return;
+    }
     if (el.dataset && el.dataset.setting) {
       const path = el.dataset.setting;
       let value;
@@ -1011,6 +1038,7 @@
   }
 
   if (!location.hash) history.replaceState(null, '', '#today');
+  applyTheme();
   render();
   checkReminders();
 })();

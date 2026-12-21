@@ -10,6 +10,42 @@
   --line: #e4e1d8;
   --radius: 14px;
   --tap: 48px;
+  --input-bg: #ffffff;
+  --input-border: #cfccc2;
+  color-scheme: light;
+}
+
+/* Dark palette. Applied by data-theme="dark", or by the system setting when
+   the Appearance option is "System". */
+:root[data-theme="dark"] {
+  --bg: #1b1c1a;
+  --card: #262825;
+  --ink: #eceae3;
+  --muted: #a3a198;
+  --accent: #7fb8a5;
+  --accent-soft: #2c3b36;
+  --flag: #e0a06a;
+  --flag-soft: #3a2d22;
+  --line: #3a3b37;
+  --input-bg: #1f201e;
+  --input-border: #4a4c47;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] {
+    --bg: #1b1c1a;
+    --card: #262825;
+    --ink: #eceae3;
+    --muted: #a3a198;
+    --accent: #7fb8a5;
+    --accent-soft: #2c3b36;
+    --flag: #e0a06a;
+    --flag-soft: #3a2d22;
+    --line: #3a3b37;
+    --input-bg: #1f201e;
+    --input-border: #4a4c47;
+    color-scheme: dark;
+  }
 }
 
 * { box-sizing: border-box; }
@@ -163,10 +199,10 @@ input, textarea, select {
   width: 100%;
   min-height: var(--tap);
   padding: 10px 12px;
-  border: 1px solid #cfccc2;
+  border: 1px solid var(--input-border);
   border-radius: 10px;
   font: inherit;
-  background: #fff;
+  background: var(--input-bg);
   color: var(--ink);
 }
 textarea { min-height: 96px; resize: vertical; }
