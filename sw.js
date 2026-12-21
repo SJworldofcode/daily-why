@@ -1,11 +1,13 @@
 // Service worker: caches the app shell so the app works offline after first load.
-const CACHE = 'daily-why-v2';
+const CACHE = 'daily-why-v3';
 const ASSETS = [
   './',
   './index.html',
   './styles.css',
   './csv.js',
   './app.js',
+  './sync.js',
+  './firebase-config.js',
   './manifest.json',
   './icon.svg',
   './icon-192.png',
@@ -25,20 +27,22 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Cache first, then network; successful GETs are added to the cache.
+// Same-origin GETs: network first, so edits show up on reload; the cache is the
+// offline fallback. Cross-origin requests (Firebase, fonts) go straight to the network.
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      if (cached) return cached;
-      return fetch(event.request).then((res) => {
-        if (res.ok && new URL(event.request.url).origin === self.location.origin) {
+    fetch(event.request)
+      .then((res) => {
+        if (res.ok) {
           const copy = res.clone();
           caches.open(CACHE).then((c) => c.put(event.request, copy));
         }
         return res;
-      });
-    })
+      })
+      .catch(() => caches.match(event.request))
   );
 });
 
